@@ -842,13 +842,15 @@
       let mapName = '';
       let mapDescription = '';
 
-      // Try to fetch settings, colors, and map metadata from API
+      // Try to fetch settings, colors, map metadata, and sync status from API
       let colorConfig = { categories: {}, tags: {} };
+      let lastUpdatedTime = null;
       try {
-        const [settingsRes, colorsRes, mapsRes] = await Promise.all([
+        const [settingsRes, colorsRes, mapsRes, statusRes] = await Promise.all([
           fetch(`/api/maps/${mapId}/settings`),
           fetch(`/api/maps/${mapId}/colors`),
-          fetch('/api/maps')
+          fetch('/api/maps'),
+          fetch(`/api/maps/${mapId}/status`)
         ]);
 
         if (settingsRes.ok) {
@@ -938,6 +940,13 @@
         if (colorsRes.ok) {
           colorConfig = await colorsRes.json();
         }
+
+        if (statusRes.ok) {
+          const statusData = await statusRes.json();
+          if (statusData && statusData.lastUpdatedTime) {
+            lastUpdatedTime = statusData.lastUpdatedTime;
+          }
+        }
       } catch (err) {
         console.warn('Could not load map configuration from backend settings or colors, using defaults.');
       }
@@ -1017,9 +1026,24 @@
         maxZoom: 12
       }).setView([initialLat, initialLng], initialZoom);
 
+      const leafletCredit = '<a href="https://leafletjs.com" title="A JS library for interactive maps" target="_blank" rel="noopener noreferrer">Leaflet</a>';
+      let attributionPrefix = leafletCredit;
+      if (lastUpdatedTime) {
+        const updatedDate = new Date(lastUpdatedTime);
+        if (!Number.isNaN(updatedDate.getTime())) {
+          const formattedDate = updatedDate.toLocaleDateString('en-GB', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric'
+          });
+          const fullDateTime = updatedDate.toLocaleString();
+          attributionPrefix = `<span title="Last updated: ${escapeHtml(fullDateTime)}">Last updated: ${escapeHtml(formattedDate)}</span> <span aria-hidden="true">|</span> ${leafletCredit}`;
+        }
+      }
+
       L.control.attribution({
         position: 'bottomright',
-        prefix: '<a href="https://leafletjs.com" title="A JS library for interactive maps" target="_blank" rel="noopener noreferrer">Leaflet</a>'
+        prefix: attributionPrefix
       }).addTo(map);
 
       L.control.zoom({

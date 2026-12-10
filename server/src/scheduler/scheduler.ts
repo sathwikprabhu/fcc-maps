@@ -54,7 +54,7 @@ export class SchedulerService {
     storage.addLog('info', 'Triggering sync and updating schedule due to settings change', undefined, mapId);
     this.lastHashes.delete(mapId); // Reset hash to force markers.json rebuild on settings change
     this.stopMapJob(mapId);
-    this.sync(mapId)
+    this.sync(mapId, false, true)
       .catch(err => {
         storage.addLog('error', 'Sync on settings change failed', String(err), mapId);
       })
@@ -131,7 +131,7 @@ export class SchedulerService {
     return match[0].replace(/[.,;:]+$/, '').trim();
   }
 
-  public async sync(mapId: string = 'default', manual = false): Promise<void> {
+  public async sync(mapId: string = 'default', manual = false, forceRebuild = false): Promise<void> {
     if (this.syncingStatus.get(mapId)) {
       storage.addLog('warn', 'Sync already in progress, skipping execution', undefined, mapId);
       return;
@@ -292,14 +292,21 @@ export class SchedulerService {
         });
       }
 
-      const lastHash = this.lastHashes.get(mapId) || null;
-      if (!manual && hash === lastHash && storage.getMarkersSize(mapId) > 0) {
+      const now = new Date().toISOString();
+      const lastHash = forceRebuild ? null : (this.lastHashes.get(mapId) || (status as any).apiHash || null);
+      if (!manual && !forceRebuild && hash === lastHash && storage.getMarkersSize(mapId) > 0) {
+        this.lastHashes.set(mapId, hash);
         storage.addLog('info', 'No content changes detected. Skip regenerating markers.json.', undefined, mapId);
       } else {
-        const sizeBytes = storage.saveMarkers(markers, mapId);
+        const { sizeBytes, changed } = storage.saveMarkers(markers, mapId);
         this.lastHashes.set(mapId, hash);
-        const withCoords = markers.filter(m => m.hasCoordinates).length;
-        storage.addLog('info', `Successfully regenerated markers.json with ${markers.length} total entries (${withCoords} with coordinates, ${(sizeBytes / 1024).toFixed(2)} KB)`, undefined, mapId);
+        if (changed) {
+          status.lastUpdatedTime = now;
+          const withCoords = markers.filter(m => m.hasCoordinates).length;
+          storage.addLog('info', `Successfully regenerated markers.json with ${markers.length} total entries (${withCoords} with coordinates, ${(sizeBytes / 1024).toFixed(2)} KB)`, undefined, mapId);
+        } else {
+          storage.addLog('info', 'No content changes detected in marker data. Skip updating markers.json.', undefined, mapId);
+        }
       }
 
       const finalStats: SyncStats = {
@@ -310,7 +317,10 @@ export class SchedulerService {
         jsonFileSize: storage.getMarkersSize(mapId),
       };
 
-      status.lastSyncTime = new Date().toISOString();
+      status.lastSyncTime = now;
+      if (!status.lastUpdatedTime) {
+        status.lastUpdatedTime = storage.getMarkersModifiedTime(mapId) || now;
+      }
       status.status = 'idle';
       status.lastError = null;
       status.stats = finalStats;

@@ -40,6 +40,7 @@ const DEFAULT_SETTINGS: Settings = {
 
 const DEFAULT_STATUS: SyncStatus = {
   lastSyncTime: null,
+  lastUpdatedTime: null,
   nextSyncTime: null,
   status: 'idle',
   lastError: null,
@@ -296,12 +297,19 @@ export class StorageService {
     try {
       if (fs.existsSync(paths.status)) {
         const data = fs.readFileSync(paths.status, 'utf-8');
-        return { ...DEFAULT_STATUS, ...JSON.parse(data) };
+        const status: SyncStatus = { ...DEFAULT_STATUS, ...JSON.parse(data) };
+        if (!status.lastUpdatedTime) {
+          status.lastUpdatedTime = this.getMarkersModifiedTime(mapId) || status.lastSyncTime || null;
+        }
+        return status;
       }
     } catch (error) {
       this.addLog('error', 'Failed to read status file', String(error), mapId);
     }
-    return DEFAULT_STATUS;
+    return {
+      ...DEFAULT_STATUS,
+      lastUpdatedTime: this.getMarkersModifiedTime(mapId),
+    };
   }
 
   saveStatus(status: SyncStatus, mapId: string = 'default'): void {
@@ -357,18 +365,41 @@ export class StorageService {
     }
   }
 
-  saveMarkers(markers: Marker[], mapId: string = 'default'): number {
+  saveMarkers(markers: Marker[], mapId: string = 'default'): { sizeBytes: number; changed: boolean } {
     const paths = getMapPaths(mapId);
     try {
       ensureDirExists(paths.storageDir);
       const cleaned = cleanMarkerList(markers);
       const jsonContent = JSON.stringify(cleaned, null, 2);
-      fs.writeFileSync(paths.markers, jsonContent, 'utf-8');
-      return Buffer.byteLength(jsonContent, 'utf-8');
+      const sizeBytes = Buffer.byteLength(jsonContent, 'utf-8');
+
+      let existingContent: string | null = null;
+      if (fs.existsSync(paths.markers)) {
+        existingContent = fs.readFileSync(paths.markers, 'utf-8');
+      }
+
+      const changed = existingContent !== jsonContent;
+      if (changed) {
+        fs.writeFileSync(paths.markers, jsonContent, 'utf-8');
+      }
+
+      return { sizeBytes, changed };
     } catch (error) {
       this.addLog('error', 'Failed to save markers', String(error), mapId);
       throw error;
     }
+  }
+
+  getMarkersModifiedTime(mapId: string = 'default'): string | null {
+    const paths = getMapPaths(mapId);
+    try {
+      if (fs.existsSync(paths.markers)) {
+        return fs.statSync(paths.markers).mtime.toISOString();
+      }
+    } catch (error) {
+      // silent
+    }
+    return null;
   }
 
   getMarkersSize(mapId: string = 'default'): number {

@@ -48,6 +48,7 @@ export interface SyncStats {
 
 export interface SyncStatus {
   lastSyncTime: string | null;
+  lastUpdatedTime?: string | null;
   nextSyncTime: string | null;
   status: 'idle' | 'syncing' | 'failed';
   lastError: string | null;
