@@ -20,7 +20,7 @@ export class SchedulerService {
     this.scheduleNext('default');
     
     const status = storage.getStatus('default');
-    if (!status.lastSyncTime) {
+    if (!status.lastSyncTime || !status.lastUpdatedTime || !(status as any).lastPostModifiedTime) {
       this.sync('default').catch(err => {
         storage.addLog('error', `Initial sync on startup failed`, String(err), 'default');
       });
@@ -131,6 +131,30 @@ export class SchedulerService {
     return match[0].replace(/[.,;:]+$/, '').trim();
   }
 
+  private parsePostModifiedTime(post: any): number | null {
+    // WordPress *_gmt timestamps are UTC but omit the trailing 'Z'.
+    const candidates: Array<{ raw?: unknown; assumeUtc: boolean }> = [
+      { raw: post?.modified_gmt, assumeUtc: true },
+      { raw: post?.modified, assumeUtc: false },
+      { raw: post?.date_gmt, assumeUtc: true },
+      { raw: post?.date, assumeUtc: false },
+    ];
+
+    for (const { raw, assumeUtc } of candidates) {
+      if (typeof raw !== 'string') continue;
+      let trimmed = raw.trim();
+      if (!trimmed || trimmed.startsWith('0000-00-00')) continue;
+      if (assumeUtc && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(trimmed)) {
+        trimmed = trimmed.replace(' ', 'T') + 'Z';
+      }
+      const ts = Date.parse(trimmed);
+      if (!Number.isNaN(ts) && ts > 0) {
+        return ts;
+      }
+    }
+    return null;
+  }
+
   public async sync(mapId: string = 'default', manual = false, forceRebuild = false): Promise<void> {
     if (this.syncingStatus.get(mapId)) {
       storage.addLog('warn', 'Sync already in progress, skipping execution', undefined, mapId);
@@ -191,6 +215,7 @@ export class SchedulerService {
 
       let invalidPostsCount = 0;
       let duplicateCoordinatesCount = 0;
+      let latestModifiedMs: number | null = null;
       const markers: Marker[] = [];
       const coordSet = new Set<string>();
 
@@ -199,6 +224,11 @@ export class SchedulerService {
         if (!post.id || !cleanTitle) {
           invalidPostsCount++;
           continue;
+        }
+
+        const postModifiedMs = this.parsePostModifiedTime(post);
+        if (postModifiedMs !== null && (latestModifiedMs === null || postModifiedMs > latestModifiedMs)) {
+          latestModifiedMs = postModifiedMs;
         }
 
         let category = 'Uncategorized';
@@ -293,15 +323,16 @@ export class SchedulerService {
       }
 
       const now = new Date().toISOString();
+      let markersChanged = false;
       const lastHash = forceRebuild ? null : (this.lastHashes.get(mapId) || (status as any).apiHash || null);
       if (!manual && !forceRebuild && hash === lastHash && storage.getMarkersSize(mapId) > 0) {
         this.lastHashes.set(mapId, hash);
         storage.addLog('info', 'No content changes detected. Skip regenerating markers.json.', undefined, mapId);
       } else {
         const { sizeBytes, changed } = storage.saveMarkers(markers, mapId);
+        markersChanged = changed;
         this.lastHashes.set(mapId, hash);
         if (changed) {
-          status.lastUpdatedTime = now;
           const withCoords = markers.filter(m => m.hasCoordinates).length;
           storage.addLog('info', `Successfully regenerated markers.json with ${markers.length} total entries (${withCoords} with coordinates, ${(sizeBytes / 1024).toFixed(2)} KB)`, undefined, mapId);
         } else {
@@ -318,7 +349,13 @@ export class SchedulerService {
       };
 
       status.lastSyncTime = now;
-      if (!status.lastUpdatedTime) {
+      if (latestModifiedMs !== null) {
+        const latestModifiedIso = new Date(latestModifiedMs).toISOString();
+        status.lastUpdatedTime = latestModifiedIso;
+        (status as any).lastPostModifiedTime = latestModifiedIso;
+      } else if (markersChanged) {
+        status.lastUpdatedTime = now;
+      } else if (!status.lastUpdatedTime) {
         status.lastUpdatedTime = storage.getMarkersModifiedTime(mapId) || now;
       }
       status.status = 'idle';

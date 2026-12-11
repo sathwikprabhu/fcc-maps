@@ -850,7 +850,7 @@
           fetch(`/api/maps/${mapId}/settings`),
           fetch(`/api/maps/${mapId}/colors`),
           fetch('/api/maps'),
-          fetch(`/api/maps/${mapId}/status`)
+          fetch(`/api/maps/${mapId}/status`, { cache: 'no-store' })
         ]);
 
         if (settingsRes.ok) {

@@ -297,19 +297,19 @@ export class StorageService {
     try {
       if (fs.existsSync(paths.status)) {
         const data = fs.readFileSync(paths.status, 'utf-8');
-        const status: SyncStatus = { ...DEFAULT_STATUS, ...JSON.parse(data) };
-        if (!status.lastUpdatedTime) {
-          status.lastUpdatedTime = this.getMarkersModifiedTime(mapId) || status.lastSyncTime || null;
+        const parsed = JSON.parse(data);
+        const status: SyncStatus = { ...DEFAULT_STATUS, ...parsed };
+        if (parsed.lastPostModifiedTime) {
+          status.lastUpdatedTime = parsed.lastPostModifiedTime;
+        } else if (!status.lastUpdatedTime) {
+          status.lastUpdatedTime = null;
         }
         return status;
       }
     } catch (error) {
       this.addLog('error', 'Failed to read status file', String(error), mapId);
     }
-    return {
-      ...DEFAULT_STATUS,
-      lastUpdatedTime: this.getMarkersModifiedTime(mapId),
-    };
+    return { ...DEFAULT_STATUS };
   }
 
   saveStatus(status: SyncStatus, mapId: string = 'default'): void {
